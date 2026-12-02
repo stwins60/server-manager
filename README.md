@@ -32,7 +32,7 @@ directly.
   shows a recent history table. Old snapshots are pruned automatically.
 - **In-browser terminal** — run ad-hoc commands against a server over SSH
   from the web UI, with quick-command shortcuts for `df -h`, `free -m`,
-  `uptime`, etc.
+  `uptime`, `mkdir` etc.
 - **🤖 AI troubleshooting assistant (OpenAI)** — a per-server chat page that
   sees the server's live metrics and can propose read-only diagnostic
   commands (`df`, `ps`, `journalctl`, `netstat`, ...) to investigate further.
