@@ -1,6 +1,6 @@
 <img src="app/static/img/logo.svg" width="56" height="56" alt="Server Manager logo">
 
-# Server Manager
+# Server Manager Onprem
 
 A self-hosted Flask dashboard for managing a fleet of your own servers from
 one place: SSH connectivity, disk usage/health, memory, CPU load, uptime,
