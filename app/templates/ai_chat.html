@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}AI Assistant - {{ server.name }}{% endblock %}
+{% block content %}
+<h1>🤖 AI Assistant — {{ server.name }}</h1>
+<p class="hint">Ask about this server's health. It can see the latest metrics and history, and may ask to run a read-only diagnostic command — you approve each one before it runs.</p>
+
+<div id="chat-window" class="chat-window">
+  <div class="chat-bubble chat-assistant">Hi! I can see {{ server.name }}'s latest metrics. Ask me something like "how's this server doing?" or "why might memory be high?"</div>
+</div>
+
+<form id="chat-form" class="terminal-input-row">
+  <input type="text" id="chat-input" autocomplete="off" autofocus placeholder="Ask about this server…">
+  <button type="button" id="mic-btn" class="btn-secondary" title="Hold to record, release to send">🎤</button>
+  <button type="submit" class="btn">Send</button>
+</form>
+<span id="voice-status" class="hint"></span>
+
+<div class="quick-commands">
+  <span>Try:</span>
+  <button type="button" class="btn-small quick-ask" data-q="How is this server doing right now?">How's it doing?</button>
+  <button type="button" class="btn-small quick-ask" data-q="Is disk space a concern on this server?">Disk space concern?</button>
+  <button type="button" class="btn-small quick-ask" data-q="Are there any signs of trouble in the current metrics?">Any signs of trouble?</button>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/voice.js') }}"></script>
+<script>
+const serverId = {{ server.id }};
+const chatWindow = document.getElementById('chat-window');
+const form = document.getElementById('chat-form');
+const input = document.getElementById('chat-input');
+
+// Conversation state sent to the backend each turn (OpenAI message format).
+let messages = [];
+let busy = false;
+
+function addBubble(role, html) {
+  const div = document.createElement('div');
+  div.className = `chat-bubble chat-${role}`;
+  div.innerHTML = html;
+  chatWindow.appendChild(div);
+  chatWindow.scrollTop = chatWindow.scrollHeight;
+  return div;
+}
+
+function escapeHtml(s) {
+  return (s || '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function sendTurn() {
+  busy = true;
+  const thinking = addBubble('assistant', '<em>thinking…</em>');
+  const res = await fetch(`/ai/${serverId}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages }),
+  });
+  const data = await res.json();
+  thinking.remove();
+
+  if (data.type === 'error') {
+    addBubble('assistant error', `⚠️ ${escapeHtml(data.content)}`);
+    busy = false;
+    return;
+  }
+
+  if (data.type === 'message') {
+    messages.push({ role: 'assistant', content: data.content });
+    addBubble('assistant', escapeHtml(data.content).replace(/\n/g, '<br>'));
+    busy = false;
+    return;
+  }
+
+  if (data.type === 'proposed_command') {
+    messages.push(data.assistant_message);
+    const bubble = addBubble('assistant proposal',
+      `🔧 wants to run: <code>${escapeHtml(data.command)}</code><br><span class="hint">${escapeHtml(data.reason)}</span><br>` +
+      `<button type="button" class="btn-small run-cmd">Run</button> ` +
+      `<button type="button" class="btn-small skip-cmd">Skip</button>`
+    );
+    bubble.querySelector('.run-cmd').addEventListener('click', () => resolveTool(data.tool_call_id, data.command, bubble, true));
+    bubble.querySelector('.skip-cmd').addEventListener('click', () => resolveTool(data.tool_call_id, data.command, bubble, false));
+    busy = false;
+  }
+}
+
+async function resolveTool(toolCallId, command, bubble, approved) {
+  bubble.querySelectorAll('button').forEach(b => b.disabled = true);
+  let output;
+  if (approved) {
+    const res = await fetch(`/ai/${serverId}/run-tool`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command, tool_call_id: toolCallId }),
+    });
+    const data = await res.json();
+    output = data.output;
+    bubble.insertAdjacentHTML('beforeend', `<pre class="tool-output">${escapeHtml(output)}</pre>`);
+  } else {
+    output = 'User declined to run this command.';
+    bubble.insertAdjacentHTML('beforeend', '<div class="hint">Skipped.</div>');
+  }
+
+  messages.push({ role: 'tool', tool_call_id: toolCallId, content: output });
+  await sendTurn();
+}
+
+form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (busy) return;
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  addBubble('user', escapeHtml(text));
+  messages.push({ role: 'user', content: text });
+  sendTurn();
+});
+
+document.querySelectorAll('.quick-ask').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (busy) return;
+    const text = btn.dataset.q;
+    addBubble('user', escapeHtml(text));
+    messages.push({ role: 'user', content: text });
+    sendTurn();
+  });
+});
+
+// --- Push-to-talk mic button (Whisper via /api/transcribe) ---
+const micBtn = document.getElementById('mic-btn');
+const voiceStatus = document.getElementById('voice-status');
+let activeRecording = null;
+
+micBtn.addEventListener('mousedown', async () => {
+  if (busy) return;
+  try {
+    activeRecording = await startRecording(15000);
+    micBtn.classList.add('recording');
+    micBtn.textContent = '🔴';
+  } catch (err) {
+    voiceStatus.textContent = `Mic error: ${err.message || err}`;
+  }
+});
+
+async function finishRecording() {
+  if (!activeRecording) return;
+  micBtn.classList.remove('recording');
+  micBtn.textContent = '🎤';
+  micBtn.disabled = true;
+  voiceStatus.textContent = 'Transcribing…';
+  try {
+    const text = await activeRecording.stop();
+    voiceStatus.textContent = '';
+    if (text) {
+      input.value = text;
+      form.requestSubmit();
+    }
+  } catch (err) {
+    voiceStatus.textContent = `Transcription error: ${err.message || err}`;
+  } finally {
+    activeRecording = null;
+    micBtn.disabled = false;
+  }
+}
+micBtn.addEventListener('mouseup', finishRecording);
+micBtn.addEventListener('mouseleave', () => { if (activeRecording) finishRecording(); });
+</script>
+{% endblock %}

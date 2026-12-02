@@ -1,0 +1,43 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "5000:5000"
+    volumes:
+      - instance_data:/app/instance
+    env_file:
+      - .env
+    environment:
+      FLASK_RUN_HOST: "0.0.0.0"
+      METRICS_POLL_ENABLED: "true"
+    restart: unless-stopped
+
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    ports:
+      - "8000:8000"
+    volumes:
+      - instance_data:/app/instance
+    env_file:
+      - .env
+    environment:
+      # Force network transport regardless of what MCP_TRANSPORT is set to
+      # in .env (that file's default is "stdio", meant for Claude Desktop /
+      # Claude Code spawning mcp_server.py directly -- with no TTY attached,
+      # a stdio server here would see stdin EOF immediately and exit,
+      # crash-looping under `restart: unless-stopped`).
+      MCP_TRANSPORT: "streamable-http"
+      MCP_HOST: "0.0.0.0"
+      MCP_PORT: "8000"
+    restart: unless-stopped
+
+volumes:
+  instance_data:
+    # Shared between web and mcp so both see the same server inventory,
+    # credentials, and metrics history. SQLite handles this fine at the
+    # write volumes a personal dashboard produces; it is not meant for
+    # heavy concurrent write load from many services.

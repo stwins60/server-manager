@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Settings - Server Manager{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+
+<form method="post" class="server-form" style="max-width: 560px;">
+
+  <div class="detail-box">
+    <h3>OpenAI Integration</h3>
+    <p class="hint" style="margin-top:0">
+      Powers the AI Assistant chat, Argus, the fleet health summary, and speech-to-text (Whisper).
+      Everything degrades gracefully and simply explains it's unconfigured if no key is set.
+    </p>
+
+    {% if has_env_key and not has_stored_key %}
+      <p class="hint">Currently using the <code>OPENAI_API_KEY</code> environment variable.</p>
+    {% elif has_stored_key %}
+      <p class="hint">An API key is currently stored (encrypted) for this app.</p>
+    {% else %}
+      <p class="hint">No API key configured yet.</p>
+    {% endif %}
+
+    <label>OpenAI API Key
+      <input type="password" name="openai_api_key" autocomplete="off" placeholder="{{ 'Leave blank to keep existing' if has_stored_key else 'sk-...' }}">
+    </label>
+
+    {% if has_stored_key %}
+    <label class="radio-label" style="font-size: 0.85rem;">
+      <input type="checkbox" name="clear_key" value="1"> Remove stored key
+    </label>
+    {% endif %}
+
+    <label>Chat Model
+      <input type="text" name="openai_model" value="{{ settings.openai_model or 'gpt-4o-mini' }}" placeholder="gpt-4o-mini">
+    </label>
+
+    <label>Speech-to-Text Model
+      <input type="text" name="whisper_model" value="{{ settings.whisper_model or 'whisper-1' }}" placeholder="whisper-1">
+    </label>
+
+    <p class="hint">Keys are encrypted at rest with the same key used for SSH credentials (<code>instance/secret.key</code>). This app never sends anything to OpenAI except what's relevant: server metadata, metrics, command output you approved, and audio you record.</p>
+  </div>
+
+  <div class="detail-box">
+    <h3>🎙️ Argus Voice</h3>
+    <label>Wake Word
+      <input type="text" name="wake_word" value="{{ settings.wake_word or 'hey server' }}" placeholder="hey server">
+    </label>
+    <p class="hint" style="margin-top:0">Say this on the Argus page (with wake word enabled) to activate hands-free. Detected locally in your browser via Chrome/Edge's built-in speech recognition — free, no API calls until it's actually heard.</p>
+  </div>
+
+  <div class="detail-box">
+    <h3>🌅 Scheduled Wake-Up Call</h3>
+    <label class="radio-label" style="font-size: 0.9rem;">
+      <input type="checkbox" name="briefing_enabled" value="1" {{ 'checked' if settings.briefing_enabled else '' }}> Enable daily briefing
+    </label>
+    <label>Time (24h, server-local)
+      <input type="text" name="briefing_time" value="{{ settings.briefing_time or '08:00' }}" placeholder="08:00" pattern="[0-2][0-9]:[0-5][0-9]">
+    </label>
+    <p class="hint" style="margin-top:0">
+      Once a day at this time, Argus generates a short spoken fleet-status briefing. It's delivered
+      (spoken + shown) the next time you have the <a href="{{ url_for('argus.page') }}">Argus page</a>
+      open — there's no way for a browser tab that isn't open to speak on its own.
+    </p>
+  </div>
+
+  <div class="form-actions">
+    <button type="submit" class="btn">Save Settings</button>
+  </div>
+</form>
+{% endblock %}

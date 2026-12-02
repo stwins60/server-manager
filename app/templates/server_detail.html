@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}{{ server.name }} - Server Manager{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>{{ server.name }} <span class="status-dot status-{{ server.last_status }}"></span></h1>
+  <div>
+    <button id="refresh-btn" class="btn" data-id="{{ server.id }}">⟳ Refresh Now</button>
+    <a href="{{ url_for('ai.chat_page', server_id=server.id) }}" class="btn-secondary">🤖 AI Assistant</a>
+    <a href="{{ url_for('terminal.terminal', server_id=server.id) }}" class="btn-secondary">Terminal</a>
+    <a href="{{ url_for('servers.edit_server', server_id=server.id) }}" class="btn-secondary">Edit</a>
+  </div>
+</div>
+
+<div class="detail-grid">
+  <div class="detail-box">
+    <h3>Connection</h3>
+    <p>{{ server.username }}@{{ server.host }}:{{ server.port }} ({{ server.auth_type }})</p>
+    <p>Group: {{ server.group or '—' }}</p>
+    {% if server.description %}<p>{{ server.description }}</p>{% endif %}
+  </div>
+
+  {% if latest %}
+  <div class="detail-box">
+    <h3>Latest Metrics</h3>
+    <p>Hostname: {{ latest.hostname or '—' }}</p>
+    <p>OS: {{ latest.os_info or '—' }}</p>
+    <p>Uptime: {{ latest.uptime_str or '—' }}</p>
+    <p>Load avg: {{ latest.load_1 }}, {{ latest.load_5 }}, {{ latest.load_15 }} ({{ latest.cpu_cores or '?' }} cores)</p>
+    <p>CPU: {{ latest.cpu_percent if latest.cpu_percent is not none else '—' }}%</p>
+    <p>Memory: {{ latest.mem_used_mb }} / {{ latest.mem_total_mb }} MB ({{ latest.mem_percent }}%)</p>
+    <p>Checked: {{ latest.timestamp.strftime('%Y-%m-%d %H:%M:%S UTC') }}</p>
+  </div>
+
+  <div class="detail-box">
+    <h3>Disk Usage</h3>
+    {% if latest_dict.disks %}
+    <table class="mini-table">
+      <thead><tr><th>Mount</th><th>Size</th><th>Used</th><th>Avail</th><th>%</th></tr></thead>
+      <tbody>
+        {% for d in latest_dict.disks %}
+        <tr><td>{{ d.target }}</td><td>{{ d.size }}</td><td>{{ d.used }}</td><td>{{ d.avail }}</td><td>{{ d.percent }}%</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty-state">No disk data.</p>
+    {% endif %}
+  </div>
+
+  {% if latest_dict.smart %}
+  <div class="detail-box">
+    <h3>Disk Health (SMART)</h3>
+    <ul>
+      {% for s in latest_dict.smart %}
+      <li>{{ s.device }}: {{ s.health }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% else %}
+  <div class="detail-box"><p class="empty-state">No metrics yet. Click "Refresh Now".</p></div>
+  {% endif %}
+</div>
+
+<h2>History</h2>
+<table class="data-table">
+  <thead><tr><th>Time</th><th>Status</th><th>CPU %</th><th>Mem %</th><th>Disk %</th><th>Latency</th></tr></thead>
+  <tbody>
+    {% for s in snapshots %}
+    <tr>
+      <td>{{ s.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+      <td>{{ s.status }}{% if s.error_message %} — {{ s.error_message }}{% endif %}</td>
+      <td>{{ s.cpu_percent if s.cpu_percent is not none else '—' }}</td>
+      <td>{{ s.mem_percent if s.mem_percent is not none else '—' }}</td>
+      <td>{{ s.disk_root_percent if s.disk_root_percent is not none else '—' }}</td>
+      <td>{{ (s.latency_ms ~ ' ms') if s.latency_ms is not none else '—' }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="empty-state">No history yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('refresh-btn').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.textContent = 'Refreshing…';
+  try {
+    await fetch(`/api/servers/${btn.dataset.id}/refresh`, { method: 'POST' });
+  } finally {
+    location.reload();
+  }
+});
+</script>
+{% endblock %}

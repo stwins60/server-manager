@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - Server Manager{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Dashboard</h1>
+  <div>
+    <button id="ai-summary-btn" class="btn-secondary">✨ AI Fleet Summary</button>
+    <button id="refresh-all" class="btn">⟳ Refresh All</button>
+  </div>
+</div>
+
+<div id="ai-summary-panel" class="detail-box ai-summary-panel" style="display:none; margin-bottom: 20px;">
+  <h3>AI Fleet Summary</h3>
+  <p id="ai-summary-text"></p>
+</div>
+
+{% if not servers %}
+  <p class="empty-state">No servers yet. <a href="{{ url_for('servers.new_server') }}">Add your first server</a>.</p>
+{% endif %}
+
+<div class="card-grid">
+  {% for server in servers %}
+  {% set m = server.latest_snapshot() %}
+  <div class="server-card" data-server-id="{{ server.id }}">
+    <div class="card-top">
+      <span class="status-dot status-{{ server.last_status }}" title="{{ server.last_status }}"></span>
+      <h3><a href="{{ url_for('servers.detail', server_id=server.id) }}">{{ server.name }}</a></h3>
+      {% if server.group %}<span class="group-tag">{{ server.group }}</span>{% endif %}
+    </div>
+    <p class="host-line">{{ server.username }}@{{ server.host }}:{{ server.port }}</p>
+
+    <div class="metrics">
+      <div class="metric-row">
+        <span>CPU</span>
+        <div class="bar"><div class="bar-fill" style="width: {{ m.cpu_percent or 0 }}%"></div></div>
+        <span class="metric-val">{{ (m.cpu_percent ~ '%') if m and m.cpu_percent is not none else '—' }}</span>
+      </div>
+      <div class="metric-row">
+        <span>MEM</span>
+        <div class="bar"><div class="bar-fill" style="width: {{ m.mem_percent or 0 }}%"></div></div>
+        <span class="metric-val">{{ (m.mem_percent ~ '%') if m and m.mem_percent is not none else '—' }}</span>
+      </div>
+      <div class="metric-row">
+        <span>DISK</span>
+        <div class="bar"><div class="bar-fill" style="width: {{ m.disk_root_percent or 0 }}%"></div></div>
+        <span class="metric-val">{{ (m.disk_root_percent ~ '%') if m and m.disk_root_percent is not none else '—' }}</span>
+      </div>
+    </div>
+
+    <p class="last-checked">
+      {% if server.last_status == 'offline' %}
+        <span class="err-text">{{ server.last_error }}</span>
+      {% elif server.last_checked_at %}
+        Checked {{ server.last_checked_at.strftime('%Y-%m-%d %H:%M UTC') }}
+      {% else %}
+        Not checked yet
+      {% endif %}
+    </p>
+
+    <div class="card-actions">
+      <button class="btn-small refresh-btn" data-id="{{ server.id }}">Refresh</button>
+      <a class="btn-small" href="{{ url_for('ai.chat_page', server_id=server.id) }}">🤖 AI</a>
+      <a class="btn-small" href="{{ url_for('terminal.terminal', server_id=server.id) }}">Terminal</a>
+      <a class="btn-small" href="{{ url_for('servers.edit_server', server_id=server.id) }}">Edit</a>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+<script>
+document.getElementById('ai-summary-btn').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const panel = document.getElementById('ai-summary-panel');
+  const text = document.getElementById('ai-summary-text');
+  btn.disabled = true;
+  btn.textContent = 'Thinking…';
+  panel.style.display = '';
+  text.textContent = 'Generating summary…';
+  try {
+    const res = await fetch('/api/fleet-summary', { method: 'POST' });
+    const data = await res.json();
+    text.textContent = data.summary;
+  } catch (err) {
+    text.textContent = `Error: ${err}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '✨ AI Fleet Summary';
+  }
+});
+</script>
+{% endblock %}

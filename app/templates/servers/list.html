@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Servers - Server Manager{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Servers</h1>
+  <a href="{{ url_for('servers.new_server') }}" class="btn">+ Add Server</a>
+</div>
+
+<table class="data-table">
+  <thead>
+    <tr><th></th><th>Name</th><th>Host</th><th>User</th><th>Group</th><th>Last Checked</th><th>Actions</th></tr>
+  </thead>
+  <tbody>
+    {% for server in servers %}
+    <tr>
+      <td><span class="status-dot status-{{ server.last_status }}"></span></td>
+      <td><a href="{{ url_for('servers.detail', server_id=server.id) }}">{{ server.name }}</a></td>
+      <td>{{ server.host }}:{{ server.port }}</td>
+      <td>{{ server.username }}</td>
+      <td>{{ server.group or '—' }}</td>
+      <td>{{ server.last_checked_at.strftime('%Y-%m-%d %H:%M') if server.last_checked_at else 'never' }}</td>
+      <td class="actions-cell">
+        <button class="btn-small test-btn" data-id="{{ server.id }}">Test</button>
+        <a class="btn-small" href="{{ url_for('ai.chat_page', server_id=server.id) }}">🤖 AI</a>
+        <a class="btn-small" href="{{ url_for('terminal.terminal', server_id=server.id) }}">Terminal</a>
+        <a class="btn-small" href="{{ url_for('servers.edit_server', server_id=server.id) }}">Edit</a>
+        <form method="post" action="{{ url_for('servers.delete_server', server_id=server.id) }}" onsubmit="return confirm('Delete {{ server.name }}?');" style="display:inline">
+          <button type="submit" class="btn-small btn-danger">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="empty-state">No servers yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('.test-btn').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    const original = btn.textContent;
+    btn.textContent = 'Testing…';
+    try {
+      const res = await fetch(`/servers/${btn.dataset.id}/test`, { method: 'POST' });
+      const data = await res.json();
+      alert(data.ok ? `✅ ${data.message} (${data.latency_ms} ms)` : `❌ ${data.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  });
+});
+</script>
+{% endblock %}

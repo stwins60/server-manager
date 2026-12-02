@@ -1,0 +1,244 @@
+{% extends "base.html" %}
+{% block title %}Argus - Server Manager{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>🎙️ Argus</h1>
+  <div>
+    <label class="radio-label" style="font-size:0.85rem;">
+      <input type="checkbox" id="speak-toggle" checked> Speak replies
+    </label>
+  </div>
+</div>
+<p class="hint">Your fleet-wide voice assistant. Ask about any server by name, or just talk generally about your fleet. Say "<strong id="wake-word-label">{{ wake_word }}</strong>" to activate hands-free, or use the mic button to push-to-talk.</p>
+
+<div class="argus-controls">
+  <button id="wake-toggle" class="btn">🎙️ Enable Wake Word</button>
+  <button id="mic-btn" class="btn-secondary">🎤 Hold to talk once</button>
+  <span id="voice-status" class="hint"></span>
+</div>
+
+<div id="chat-window" class="chat-window">
+  <div class="chat-bubble chat-assistant">I'm listening. Ask me how your fleet is doing, or say "{{ wake_word }}" any time to talk to me hands-free.</div>
+</div>
+
+<form id="chat-form" class="terminal-input-row">
+  <input type="text" id="chat-input" autocomplete="off" placeholder="Type instead, if you'd rather…">
+  <button type="submit" class="btn">Send</button>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/voice.js') }}"></script>
+<script>
+const chatWindow = document.getElementById('chat-window');
+const form = document.getElementById('chat-form');
+const input = document.getElementById('chat-input');
+const micBtn = document.getElementById('mic-btn');
+const wakeToggle = document.getElementById('wake-toggle');
+const voiceStatus = document.getElementById('voice-status');
+const speakToggle = document.getElementById('speak-toggle');
+const wakeWord = {{ wake_word|tojson }};
+
+let messages = [];
+let busy = false;
+let wakeListener = null;
+let wakeEnabled = false;
+
+function addBubble(role, html) {
+  const div = document.createElement('div');
+  div.className = `chat-bubble chat-${role}`;
+  div.innerHTML = html;
+  chatWindow.appendChild(div);
+  chatWindow.scrollTop = chatWindow.scrollHeight;
+  return div;
+}
+
+function escapeHtml(s) {
+  return (s || '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function maybeSpeak(text) {
+  if (speakToggle.checked) await speak(text);
+}
+
+async function sendTurn() {
+  busy = true;
+  const thinking = addBubble('assistant', '<em>thinking…</em>');
+  const res = await fetch('/argus/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages }),
+  });
+  const data = await res.json();
+  thinking.remove();
+
+  if (data.type === 'error') {
+    addBubble('assistant error', `⚠️ ${escapeHtml(data.content)}`);
+    busy = false;
+    return;
+  }
+
+  if (data.type === 'message') {
+    messages.push({ role: 'assistant', content: data.content });
+    addBubble('assistant', escapeHtml(data.content).replace(/\n/g, '<br>'));
+    busy = false;
+    await maybeSpeak(data.content);
+    return;
+  }
+
+  if (data.type === 'proposed_command') {
+    messages.push(data.assistant_message);
+    const bubble = addBubble('assistant proposal',
+      `🔧 wants to run on server #${data.server_id}: <code>${escapeHtml(data.command)}</code><br><span class="hint">${escapeHtml(data.reason)}</span><br>` +
+      `<button type="button" class="btn-small run-cmd">Run</button> ` +
+      `<button type="button" class="btn-small skip-cmd">Skip</button>`
+    );
+    bubble.querySelector('.run-cmd').addEventListener('click', () => resolveTool(data, bubble, true));
+    bubble.querySelector('.skip-cmd').addEventListener('click', () => resolveTool(data, bubble, false));
+    busy = false;
+    await maybeSpeak(`I'd like to run a command on server ${data.server_id}. ${data.reason}`);
+  }
+}
+
+async function resolveTool(data, bubble, approved) {
+  bubble.querySelectorAll('button').forEach(b => b.disabled = true);
+  let output;
+  if (approved) {
+    const res = await fetch('/argus/run-tool', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: data.command, tool_call_id: data.tool_call_id, server_id: data.server_id }),
+    });
+    const result = await res.json();
+    output = result.output;
+    bubble.insertAdjacentHTML('beforeend', `<pre class="tool-output">${escapeHtml(output)}</pre>`);
+  } else {
+    output = 'User declined to run this command.';
+    bubble.insertAdjacentHTML('beforeend', '<div class="hint">Skipped.</div>');
+  }
+
+  messages.push({ role: 'tool', tool_call_id: data.tool_call_id, content: output });
+  await sendTurn();
+}
+
+function sendUserText(text) {
+  if (busy || !text.trim()) return;
+  addBubble('user', escapeHtml(text));
+  messages.push({ role: 'user', content: text });
+  sendTurn();
+}
+
+form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = input.value.trim();
+  input.value = '';
+  sendUserText(text);
+});
+
+// --- Push-to-talk mic button (Whisper via /api/transcribe) ---
+let activeRecording = null;
+
+micBtn.addEventListener('mousedown', async () => {
+  if (busy) return;
+  try {
+    activeRecording = await startRecording(15000);
+    micBtn.textContent = '🔴 Recording… release to send';
+  } catch (err) {
+    voiceStatus.textContent = `Mic error: ${err.message || err}`;
+  }
+});
+
+async function finishRecording() {
+  if (!activeRecording) return;
+  micBtn.textContent = '🎤 Hold to talk once';
+  micBtn.disabled = true;
+  voiceStatus.textContent = 'Transcribing…';
+  try {
+    const text = await activeRecording.stop();
+    voiceStatus.textContent = '';
+    if (text) sendUserText(text);
+  } catch (err) {
+    voiceStatus.textContent = `Transcription error: ${err.message || err}`;
+  } finally {
+    activeRecording = null;
+    micBtn.disabled = false;
+  }
+}
+micBtn.addEventListener('mouseup', finishRecording);
+micBtn.addEventListener('mouseleave', () => { if (activeRecording) finishRecording(); });
+
+// --- Wake word ("Hey Server") via free browser speech recognition ---
+let coolingDown = false;
+
+wakeToggle.addEventListener('click', () => {
+  if (!wakeEnabled) {
+    if (!WakeWordListener.isSupported()) {
+      voiceStatus.textContent = 'Wake word requires a browser with MediaRecorder support.';
+      return;
+    }
+    wakeListener = new WakeWordListener(wakeWord, onWakeDetected, onWakeStatus);
+    wakeListener.start();
+    wakeEnabled = true;
+    wakeToggle.textContent = '🛑 Disable Wake Word';
+  } else {
+    wakeListener.stop();
+    wakeEnabled = false;
+    wakeToggle.textContent = '🎙️ Enable Wake Word';
+    voiceStatus.textContent = '';
+  }
+});
+
+function onWakeStatus(status, detail) {
+  if (status === 'listening') voiceStatus.textContent = `Listening for "${wakeWord}"…`;
+  if (status === 'unsupported') voiceStatus.textContent = 'Wake word needs Chrome or Edge.';
+  if (status === 'stopped') voiceStatus.textContent = '';
+}
+
+async function onWakeDetected() {
+  if (coolingDown || busy) return;
+  coolingDown = true;
+  voiceStatus.textContent = "I'm listening…";
+  addBubble('assistant', `🔔 Heard "${wakeWord}" — go ahead.`);
+  try {
+    const recording = await startRecording(6000);
+    setTimeout(async () => {
+      try {
+        const text = await recording.stop();
+        if (text) sendUserText(text);
+      } catch (err) {
+        voiceStatus.textContent = `Transcription error: ${err.message || err}`;
+      } finally {
+        coolingDown = false;
+        // Resume wake-word polling now that the mic is free again.
+        if (wakeEnabled && wakeListener) wakeListener.resume();
+      }
+    }, 6000);
+  } catch (err) {
+    voiceStatus.textContent = `Mic error: ${err.message || err}`;
+    coolingDown = false;
+    if (wakeEnabled && wakeListener) wakeListener.resume();
+  }
+}
+
+// --- Scheduled "wake up call" briefing: poll and speak when one lands ---
+async function pollBriefing() {
+  try {
+    const res = await fetch('/api/briefing/pending');
+    const data = await res.json();
+    if (data.pending) {
+      addBubble('assistant', `🌅 ${escapeHtml(data.text)}`);
+      await maybeSpeak(data.text);
+      if (Notification && Notification.permission === 'granted') {
+        new Notification('Argus briefing', { body: data.text });
+      }
+      await fetch('/api/briefing/ack', { method: 'POST' });
+    }
+  } catch (e) { /* ignore transient errors */ }
+}
+if ('Notification' in window && Notification.permission === 'default') {
+  Notification.requestPermission();
+}
+setInterval(pollBriefing, 60000);
+pollBriefing();
+</script>
+{% endblock %}

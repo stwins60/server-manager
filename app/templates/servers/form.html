@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if server else 'Add' }} Server - Server Manager{% endblock %}
+{% block content %}
+<h1>{{ 'Edit Server' if server else 'Add New Server' }}</h1>
+
+<form method="post" class="server-form">
+  <label>Name
+    <input type="text" name="name" required value="{{ server.name if server else '' }}">
+  </label>
+
+  <div class="form-row">
+    <label>Host / IP
+      <input type="text" name="host" required value="{{ server.host if server else '' }}" placeholder="192.168.1.10 or example.com">
+    </label>
+    <label>Port
+      <input type="number" name="port" value="{{ server.port if server else 22 }}">
+    </label>
+  </div>
+
+  <label>Username
+    <input type="text" name="username" required value="{{ server.username if server else '' }}">
+  </label>
+
+  <label>Group / Tag (optional)
+    <input type="text" name="group" value="{{ server.group if server else '' }}" placeholder="production, web, db...">
+  </label>
+
+  <label>Description (optional)
+    <textarea name="description" rows="2">{{ server.description if server else '' }}</textarea>
+  </label>
+
+  <fieldset>
+    <legend>Authentication</legend>
+    <label class="radio-label">
+      <input type="radio" name="auth_type" value="password" {{ 'checked' if not server or server.auth_type == 'password' else '' }} onchange="toggleAuthFields()"> Password
+    </label>
+    <label class="radio-label">
+      <input type="radio" name="auth_type" value="key" {{ 'checked' if server and server.auth_type == 'key' else '' }} onchange="toggleAuthFields()"> Private Key
+    </label>
+
+    <div id="secret-field">
+      <label id="secret-label-password">Password
+        <input type="password" name="secret_password" autocomplete="new-password" placeholder="{{ 'Leave blank to keep existing' if server else '' }}">
+      </label>
+      <label id="secret-label-key" style="display:none">Private Key
+        <textarea name="secret_key" rows="6" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;(leave blank to keep existing)"></textarea>
+      </label>
+      <label id="passphrase-field" style="display:none">Key Passphrase (optional)
+        <input type="password" name="passphrase" autocomplete="new-password" placeholder="Leave blank if none / to keep existing">
+      </label>
+    </div>
+    <p class="hint">Credentials are encrypted at rest with a key stored in <code>instance/secret.key</code>. For key auth, paste the full private key contents (e.g. the contents of <code>id_ed25519</code>).</p>
+  </fieldset>
+
+  <div class="form-actions">
+    <button type="submit" class="btn">{{ 'Save Changes' if server else 'Add Server' }}</button>
+    <a href="{{ url_for('servers.list_servers') }}" class="btn-secondary">Cancel</a>
+  </div>
+</form>
+
+<script>
+function toggleAuthFields() {
+  const checked = document.querySelector('input[name="auth_type"]:checked');
+  const authType = checked ? checked.value : 'password';
+  document.getElementById('secret-label-password').style.display = authType === 'password' ? '' : 'none';
+  document.getElementById('secret-label-key').style.display = authType === 'key' ? '' : 'none';
+  document.getElementById('passphrase-field').style.display = authType === 'key' ? '' : 'none';
+}
+document.addEventListener('DOMContentLoaded', toggleAuthFields);
+</script>
+{% endblock %}

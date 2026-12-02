@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Terminal - {{ server.name }}{% endblock %}
+{% block content %}
+<h1>Terminal — {{ server.name }}</h1>
+<p class="hint">Commands run directly on {{ server.username }}@{{ server.host }} over SSH. Use with care — there is no confirmation step. Want help diagnosing instead? Try the <a href="{{ url_for('ai.chat_page', server_id=server.id) }}">🤖 AI Assistant</a>.</p>
+
+<div class="terminal-window">
+  <pre id="terminal-output">Connected to {{ server.name }}. Type a command below and press Enter.</pre>
+</div>
+<form id="terminal-form" class="terminal-input-row">
+  <span class="prompt">{{ server.username }}@{{ server.host }}:~$</span>
+  <input type="text" id="command-input" autocomplete="off" autofocus placeholder="e.g. df -h, free -m, uptime">
+  <button type="submit" class="btn">Run</button>
+</form>
+
+<div class="quick-commands">
+  <span>Quick:</span>
+  <button type="button" class="btn-small quick-cmd" data-cmd="df -h">Disk (df -h)</button>
+  <button type="button" class="btn-small quick-cmd" data-cmd="free -m">Memory (free -m)</button>
+  <button type="button" class="btn-small quick-cmd" data-cmd="uptime">Uptime</button>
+  <button type="button" class="btn-small quick-cmd" data-cmd="top -bn1 | head -20">Top processes</button>
+  <button type="button" class="btn-small quick-cmd" data-cmd="who">Who's logged in</button>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const output = document.getElementById('terminal-output');
+const form = document.getElementById('terminal-form');
+const input = document.getElementById('command-input');
+const serverId = {{ server.id }};
+
+async function runCommand(cmd) {
+  output.textContent += `\n$ ${cmd}\n`;
+  try {
+    const res = await fetch(`/terminal/${serverId}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: cmd }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      output.textContent += `[error] ${data.error}\n`;
+    } else {
+      output.textContent += data.stdout;
+      if (data.stderr) output.textContent += `[stderr] ${data.stderr}\n`;
+      output.textContent += `[exit code ${data.exit_code}]\n`;
+    }
+  } catch (err) {
+    output.textContent += `[error] ${err}\n`;
+  }
+  output.scrollTop = output.scrollHeight;
+}
+
+form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const cmd = input.value.trim();
+  if (!cmd) return;
+  input.value = '';
+  runCommand(cmd);
+});
+
+document.querySelectorAll('.quick-cmd').forEach(btn => {
+  btn.addEventListener('click', () => runCommand(btn.dataset.cmd));
+});
+</script>
+{% endblock %}
